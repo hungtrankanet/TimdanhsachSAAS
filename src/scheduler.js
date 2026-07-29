@@ -63,17 +63,34 @@ function isWithinWorkingHours() {
   return isMorning || isAfternoon;
 }
 
-export async function runScraperWorker() {
+export async function runScraperWorker(workspaceId = null) {
   if (isScraperWorkerRunning) return;
 
   const stack = new Error().stack || '';
   const isManual = stack.includes('server.js') && !stack.includes('Timeout') && !stack.includes('Interval');
 
-  const statusRow = await get('SELECT value FROM configs WHERE key = "scheduler_status"');
+  // If no workspaceId is provided (e.g. cron), pick the first active workspace that has pending jobs
+  if (!workspaceId) {
+    const nextJob = await get(`
+      SELECT q.workspace_id 
+      FROM scheduler_queue q
+      JOIN configs c ON q.workspace_id = c.workspace_id
+      WHERE q.status = "pending" AND c.key = "scheduler_status" AND c.value = "active"
+      ORDER BY q.id ASC LIMIT 1
+    `);
+    if (nextJob) {
+      workspaceId = nextJob.workspace_id;
+    } else {
+      await closeScraperBrowser();
+      return;
+    }
+  }
+
+  const statusRow = await get('SELECT value FROM configs WHERE workspace_id = ? AND key = "scheduler_status"', [workspaceId]);
   const schedulerStatus = statusRow ? statusRow.value : 'idle';
 
   if (!isManual && schedulerStatus !== 'active') {
-    logMaps('[Scraper Worker] Tiến trình cào Maps tự động đang tạm dừng (Idle).');
+    logMaps(`[Scraper Worker WS${workspaceId}] Tiến trình cào Maps tự động đang tạm dừng (Idle).`);
     await closeScraperBrowser();
     return;
   }
@@ -82,17 +99,17 @@ export async function runScraperWorker() {
   logMaps(isManual ? '--- KHỞI ĐỘNG SCRAPER WORKER (THỦ CÔNG) ---' : '--- KHỞI ĐỘNG SCRAPER WORKER ---');
 
   try {
-    const job = await get('SELECT * FROM scheduler_queue WHERE status = "pending" ORDER BY id ASC LIMIT 1');
+    const job = await get('SELECT * FROM scheduler_queue WHERE workspace_id = ? AND status = "pending" ORDER BY id ASC LIMIT 1', [workspaceId]);
     if (!job) {
-      logMaps('[Scraper Worker] Hàng đợi cào trống! Đã xử lý toàn bộ từ khóa và địa điểm.');
+      logMaps(`[Scraper Worker WS${workspaceId}] Hàng đợi cào trống! Đã xử lý toàn bộ từ khóa và địa điểm.`);
       await closeScraperBrowser();
       isScraperWorkerRunning = false;
       return;
     }
 
-    logMaps(`[Scraper Worker] Bắt đầu xử lý hàng đợi ID ${job.id}: cào "${job.keyword}" tại "${job.location}"`);
+    logMaps(`[Scraper Worker WS${workspaceId}] Bắt đầu xử lý hàng đợi ID ${job.id}: cào "${job.keyword}" tại "${job.location}"`);
     await run('UPDATE scheduler_queue SET status = "running", updated_at = CURRENT_TIMESTAMP WHERE id = ?', [job.id]);
-    await run('INSERT OR REPLACE INTO configs (key, value) VALUES (?, ?)', ['current_task', `Đang cào: "${job.keyword}" tại "${job.location}"`]);
+    await run('INSERT OR REPLACE INTO configs (workspace_id, key, value) VALUES (?, ?, ?)', [workspaceId, 'current_task', `Đang cào: "${job.keyword}" tại "${job.location}"`]);
 
     if (!scraperBrowser) {
       logMaps('[Scraper Worker] Đang khởi chạy trình duyệt Scraper...');
@@ -114,7 +131,7 @@ export async function runScraperWorker() {
     }
 
     const query = `${job.keyword} ${job.location}`;
-    const scrapedLeads = await scrapeGoogleMaps(query, 50, logMaps, scraperBrowser);
+    const scrapedLeads = await scrapeGoogleMaps(query, 50, logMaps, scraperBrowser, workspaceId, job.campaign_name);
     const leadsCount = scrapedLeads.length;
     logMaps(`[Scraper Worker] Đã hoàn thành cào GMap. Tìm thấy ${leadsCount} leads.`);
 
@@ -126,62 +143,79 @@ export async function runScraperWorker() {
     await closeScraperBrowser();
   } finally {
     isScraperWorkerRunning = false;
-    const statusCheck = await get('SELECT value FROM configs WHERE key = "scheduler_status"');
+    const statusCheck = await get('SELECT value FROM configs WHERE workspace_id = ? AND key = "scheduler_status"', [workspaceId]);
     if (statusCheck && statusCheck.value === 'active') {
-      const nextJob = await get('SELECT id FROM scheduler_queue WHERE status = "pending" LIMIT 1');
+      const nextJob = await get('SELECT id FROM scheduler_queue WHERE workspace_id = ? AND status = "pending" LIMIT 1', [workspaceId]);
       if (nextJob) {
-        logMaps(`[Scraper Worker] Phát hiện còn tác vụ chờ. Lập lịch cào lại sau 3 giây...`);
-        setTimeout(runScraperWorker, 3000);
+        logMaps(`[Scraper Worker WS${workspaceId}] Phát hiện còn tác vụ chờ. Lập lịch cào lại sau 3 giây...`);
+        setTimeout(() => runScraperWorker(workspaceId), 3000);
       } else {
-        logMaps(`[Scraper Worker] Hàng đợi trống. Scraper dừng hoạt động.`);
+        logMaps(`[Scraper Worker WS${workspaceId}] Hàng đợi trống. Scraper dừng hoạt động.`);
         await closeScraperBrowser();
         
-        // Check if verifier is also done
-        const unverifiedCheck = await get('SELECT id FROM leads WHERE verification_status = "unverified" LIMIT 1');
+        // Check if verifier is also done for this workspace
+        const unverifiedCheck = await get('SELECT id FROM leads WHERE workspace_id = ? AND verification_status = "unverified" LIMIT 1', [workspaceId]);
         if (!unverifiedCheck) {
-          logMaps(`[Scheduler] Cả Scraper và Verifier đều đã hoàn thành. Chuyển trạng thái sang Idle.`);
-          await run('INSERT OR REPLACE INTO configs (key, value) VALUES (?, ?)', ['scheduler_status', 'idle']);
-          await run('INSERT OR REPLACE INTO configs (key, value) VALUES (?, ?)', ['current_task', 'Tạm dừng (Idle)']);
+          logMaps(`[Scheduler WS${workspaceId}] Cả Scraper và Verifier đều đã hoàn thành. Chuyển trạng thái sang Idle.`);
+          await run('INSERT OR REPLACE INTO configs (workspace_id, key, value) VALUES (?, ?, ?)', [workspaceId, 'scheduler_status', 'idle']);
+          await run('INSERT OR REPLACE INTO configs (workspace_id, key, value) VALUES (?, ?, ?)', [workspaceId, 'current_task', 'Tạm dừng (Idle)']);
         }
       }
     } else {
       await closeScraperBrowser();
-      await run('INSERT OR REPLACE INTO configs (key, value) VALUES (?, ?)', ['current_task', 'Tạm dừng (Idle)']);
+      await run('INSERT OR REPLACE INTO configs (workspace_id, key, value) VALUES (?, ?, ?)', [workspaceId, 'current_task', 'Tạm dừng (Idle)']);
     }
   }
 }
 
-export async function runVerifierWorker() {
+export async function runVerifierWorker(workspaceId = null) {
   if (isVerifierWorkerRunning) return;
 
   const stack = new Error().stack || '';
   const isManual = stack.includes('server.js') && !stack.includes('Timeout') && !stack.includes('Interval');
 
-  const statusRow = await get('SELECT value FROM configs WHERE key = "scheduler_status"');
+  // If no workspaceId is provided (e.g. cron), pick the first active workspace that has pending unverified leads
+  if (!workspaceId) {
+    const nextLead = await get(`
+      SELECT l.workspace_id 
+      FROM leads l
+      JOIN configs c ON l.workspace_id = c.workspace_id
+      WHERE l.verification_status = "unverified" AND c.key = "scheduler_status" AND c.value = "active"
+      ORDER BY l.id ASC LIMIT 1
+    `);
+    if (nextLead) {
+      workspaceId = nextLead.workspace_id;
+    } else {
+      await closeVerifierBrowser();
+      return;
+    }
+  }
+
+  const statusRow = await get('SELECT value FROM configs WHERE workspace_id = ? AND key = "scheduler_status"', [workspaceId]);
   const schedulerStatus = statusRow ? statusRow.value : 'idle';
 
   if (!isManual && schedulerStatus !== 'active') {
-    logMaps('[Verifier Worker] Tiến trình xác thực tự động đang tạm dừng (Idle).');
+    logMaps(`[Verifier Worker WS${workspaceId}] Tiến trình xác thực tự động đang tạm dừng (Idle).`);
     await closeVerifierBrowser();
     return;
   }
 
   isVerifierWorkerRunning = true;
-  logMaps(isManual ? '--- KHỞI ĐỘNG VERIFIER WORKER (THỦ CÔNG) ---' : '--- KHỞI ĐỘNG VERIFIER WORKER ---');
+  logMaps(isManual ? `--- KHỞI ĐỘNG VERIFIER WORKER WS${workspaceId} (THỦ CÔNG) ---` : `--- KHỞI ĐỘNG VERIFIER WORKER WS${workspaceId} ---`);
 
   try {
-    const unverifiedLeads = await all('SELECT id FROM leads WHERE verification_status = "unverified" LIMIT 50');
+    const unverifiedLeads = await all('SELECT id FROM leads WHERE workspace_id = ? AND verification_status = "unverified" LIMIT 50', [workspaceId]);
     if (unverifiedLeads.length === 0) {
-      logMaps('[Verifier Worker] Không có lead nào cần xác thực. Đóng trình duyệt và tạm nghỉ.');
+      logMaps(`[Verifier Worker WS${workspaceId}] Không có lead nào cần xác thực. Đóng trình duyệt và tạm nghỉ.`);
       await closeVerifierBrowser();
       isVerifierWorkerRunning = false;
       return;
     }
 
-    logMaps(`[Verifier Worker] Bắt đầu xác thực cho ${unverifiedLeads.length} leads...`);
+    logMaps(`[Verifier Worker WS${workspaceId}] Bắt đầu xác thực cho ${unverifiedLeads.length} leads...`);
 
     if (!verifierBrowser) {
-      logMaps('[Verifier Worker] Đang khởi chạy trình duyệt Verifier...');
+      logMaps(`[Verifier Worker WS${workspaceId}] Đang khởi chạy trình duyệt Verifier...`);
       verifierBrowser = await puppeteer.launch({
         headless: true,
         args: [
@@ -200,51 +234,52 @@ export async function runVerifierWorker() {
     }
 
     for (const lead of unverifiedLeads) {
-      const checkStatus = await get('SELECT value FROM configs WHERE key = "scheduler_status"');
+      const checkStatus = await get('SELECT value FROM configs WHERE workspace_id = ? AND key = "scheduler_status"', [workspaceId]);
       if (!isManual && (!checkStatus || checkStatus.value !== 'active')) {
-        logMaps('[Verifier Worker] Lập lịch bị tạm dừng khi đang xác thực. Dừng.');
+        logMaps(`[Verifier Worker WS${workspaceId}] Lập lịch bị tạm dừng khi đang xác thực. Dừng.`);
         break;
       }
 
       try {
         await verifyLead(lead.id, logMaps, verifierBrowser);
-        const spacingRow = await get('SELECT value FROM configs WHERE key = "verifier_spacing"');
+        const spacingRow = await get('SELECT value FROM configs WHERE workspace_id = ? AND key = "verifier_spacing"', [workspaceId]);
         const verifierSpacing = spacingRow ? parseInt(spacingRow.value, 10) * 1000 : 5000;
         await new Promise(r => setTimeout(r, verifierSpacing));
       } catch (err) {
-        logMaps(`[Verifier Worker] Lỗi xác thực lead ID ${lead.id}: ${err.message}`);
+        logMaps(`[Verifier Worker WS${workspaceId}] Lỗi xác thực lead ID ${lead.id}: ${err.message}`);
       }
     }
 
-    logMaps('--- HOÀN TẤT CHU KỲ XÁC THỰC VERIFIER WORKER ---');
+    logMaps(`--- HOÀN TẤT CHU KỲ XÁC THỰC VERIFIER WORKER WS${workspaceId} ---`);
 
   } catch (err) {
-    logMaps(`[Verifier Worker] Lỗi trong Verifier Worker: ${err.message}`);
+    logMaps(`[Verifier Worker WS${workspaceId}] Lỗi trong Verifier Worker: ${err.message}`);
     await closeVerifierBrowser();
   } finally {
     isVerifierWorkerRunning = false;
-    const statusCheck = await get('SELECT value FROM configs WHERE key = "scheduler_status"');
+    const statusCheck = await get('SELECT value FROM configs WHERE workspace_id = ? AND key = "scheduler_status"', [workspaceId]);
     if (statusCheck && statusCheck.value === 'active') {
-      const nextLead = await get('SELECT id FROM leads WHERE verification_status = "unverified" LIMIT 1');
+      const nextLead = await get('SELECT id FROM leads WHERE workspace_id = ? AND verification_status = "unverified" LIMIT 1', [workspaceId]);
       if (nextLead) {
-        const delayRow = await get('SELECT value FROM configs WHERE key = "verifier_delay"');
+        const delayRow = await get('SELECT value FROM configs WHERE workspace_id = ? AND key = "verifier_delay"', [workspaceId]);
         const verifierDelay = delayRow ? parseInt(delayRow.value, 10) * 1000 : 30000;
-        logMaps(`[Verifier Worker] Lập lịch xác thực lại sau ${verifierDelay / 1000} giây...`);
-        setTimeout(runVerifierWorker, verifierDelay);
+        logMaps(`[Verifier Worker WS${workspaceId}] Lập lịch xác thực lại sau ${verifierDelay / 1000} giây...`);
+        setTimeout(() => runVerifierWorker(workspaceId), verifierDelay);
       } else {
-        logMaps(`[Verifier Worker] Không còn lead cần xác thực. Verifier dừng hoạt động.`);
+        logMaps(`[Verifier Worker WS${workspaceId}] Không còn lead cần xác thực. Verifier dừng hoạt động.`);
         await closeVerifierBrowser();
 
         // If scraper queue is also empty, set system to idle
-        const pendingJobCheck = await get('SELECT id FROM scheduler_queue WHERE status = "pending" LIMIT 1');
+        const pendingJobCheck = await get('SELECT id FROM scheduler_queue WHERE workspace_id = ? AND status = "pending" LIMIT 1', [workspaceId]);
         if (!pendingJobCheck) {
-          logMaps(`[Scheduler] Cả Scraper và Verifier đều đã hoàn thành. Chuyển trạng thái sang Idle.`);
-          await run('INSERT OR REPLACE INTO configs (key, value) VALUES (?, ?)', ['scheduler_status', 'idle']);
-          await run('INSERT OR REPLACE INTO configs (key, value) VALUES (?, ?)', ['current_task', 'Tạm dừng (Idle)']);
+          logMaps(`[Scheduler WS${workspaceId}] Cả Scraper và Verifier đều đã hoàn thành. Chuyển trạng thái sang Idle.`);
+          await run('INSERT OR REPLACE INTO configs (workspace_id, key, value) VALUES (?, ?, ?)', [workspaceId, 'scheduler_status', 'idle']);
+          await run('INSERT OR REPLACE INTO configs (workspace_id, key, value) VALUES (?, ?, ?)', [workspaceId, 'current_task', 'Tạm dừng (Idle)']);
         }
       }
     } else {
       await closeVerifierBrowser();
+      await run('INSERT OR REPLACE INTO configs (workspace_id, key, value) VALUES (?, ?, ?)', [workspaceId, 'current_task', 'Tạm dừng (Idle)']);
     }
   }
 }
@@ -607,17 +642,11 @@ export async function startScheduler() {
   }
 
   // Khởi động các worker cào & xác thực
-  run('INSERT OR IGNORE INTO configs (key, value) VALUES (?, ?)', ['scheduler_status', 'active'])
-    .then(() => {
-      runScraperWorker();
-      runVerifierWorker();
-    });
+  runScraperWorker();
+  runVerifierWorker();
 
   // Khởi động luồng Zalo Campaign
-  run('INSERT OR IGNORE INTO configs (key, value) VALUES (?, ?)', ['zalo_campaign_status', 'idle'])
-    .then(() => {
-      runZaloCampaignWorker();
-    });
+  runZaloCampaignWorker();
 
   // Check queue status periodically every 5 minutes, including daily auto-activation at or after 08:30 VN time
   setInterval(async () => {
@@ -633,35 +662,42 @@ export async function startScheduler() {
       const year = parts.find(p => p.type === 'year').value;
       const month = parts.find(p => p.type === 'month').value;
       const day = parts.find(p => p.type === 'day').value;
-      const todayStr = `${year}-${month}-${day}`; // e.g. "2026-6-25"
+      const todayStr = `${year}-${month}-${day}`;
 
-      const lastActivationRow = await get('SELECT value FROM configs WHERE key = "last_daily_activation"');
+      const lastActivationRow = await get('SELECT value FROM configs WHERE workspace_id = 1 AND key = "last_daily_activation"');
       const lastActivation = lastActivationRow ? lastActivationRow.value : '';
 
       // Activate if it is a new day and time is >= 08:30 AM VN time
       if (todayStr !== lastActivation && (hour > 8 || (hour === 8 && minute >= 30))) {
         logMaps(`[Scheduler] Kích hoạt tự động hàng ngày (VN 08:30+). Ngày mới: ${todayStr}`);
-        await run('INSERT OR REPLACE INTO configs (key, value) VALUES (?, ?)', ['last_daily_activation', todayStr]);
-        await run('INSERT OR REPLACE INTO configs (key, value) VALUES (?, ?)', ['scheduler_status', 'active']);
+        
+        await run(`
+          INSERT OR REPLACE INTO configs (workspace_id, key, value) 
+          SELECT id, 'last_daily_activation', ? FROM workspaces
+        `, [todayStr]);
+        
+        await run(`
+          INSERT OR REPLACE INTO configs (workspace_id, key, value) 
+          SELECT id, 'scheduler_status', 'active' FROM workspaces
+        `);
+        
+        await run(`
+          INSERT OR REPLACE INTO configs (workspace_id, key, value) 
+          SELECT id, 'zalo_campaign_status', 'active' FROM workspaces
+        `);
       }
     } catch (err) {
       logMaps(`[Scheduler Error] Lỗi kiểm tra kích hoạt tự động hàng ngày: ${err.message}`);
     }
 
     // 2. Start workers if active
-    const statusRow = await get('SELECT value FROM configs WHERE key = "scheduler_status"');
-    if (statusRow && statusRow.value === 'active') {
-      if (!isScraperWorkerRunning) runScraperWorker();
-      if (!isVerifierWorkerRunning) runVerifierWorker();
-    }
+    if (!isScraperWorkerRunning) runScraperWorker();
+    if (!isVerifierWorkerRunning) runVerifierWorker();
   }, 1000 * 60 * 5);
 
   // Check Zalo campaign status periodically every 5 minutes
   setInterval(async () => {
-    const statusRow = await get('SELECT value FROM configs WHERE key = "zalo_campaign_status"');
-    if (statusRow && statusRow.value === 'active' && !isZaloWorkerRunning) {
-      runZaloCampaignWorker();
-    }
+    if (!isZaloWorkerRunning) runZaloCampaignWorker();
   }, 1000 * 60 * 5);
 
   // Sync Zalo chat logs periodically every 30 minutes

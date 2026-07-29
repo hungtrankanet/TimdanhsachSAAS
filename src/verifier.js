@@ -29,7 +29,7 @@ export function extractFacebookLinks(html) {
 }
 
 // Search core keywords on a Facebook page using Google Search Operators
-export async function searchFacebookKeywordOnGoogle(browser, fbUrl, logCallback = log) {
+export async function searchFacebookKeywordOnGoogle(browser, fbUrl, targetKeywords, logCallback = log) {
   let pageHandle = '';
   const cleanUrl = fbUrl.split('?')[0];
   const handleMatch = cleanUrl.match(/facebook\.com\/([a-zA-Z0-9._-]+)/i);
@@ -48,7 +48,6 @@ export async function searchFacebookKeywordOnGoogle(browser, fbUrl, logCallback 
 
   if (!pageHandle) return false;
 
-  const targetKeywords = ['sơn mài', 'mỹ thuật', 'tranh thêu', 'gốm sứ', 'mỹ nghệ', 'khung tranh'];
   const keywordsQuery = targetKeywords.map(k => `"${k}"`).join(' OR ');
   const query = `site:facebook.com/${pageHandle} ${keywordsQuery}`;
   const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}`;
@@ -99,9 +98,17 @@ export async function verifyLead(leadId, logCallback = log, existingBrowser = nu
   const lead = await get('SELECT * FROM leads WHERE id = ?', [leadId]);
 
   if (!lead) {
-    logCallback(`Không tìm thấy lead ID: ${leadId}`);
+    logCallback(`Lead ${leadId} không tồn tại.`);
     return null;
   }
+
+  const workspaceId = lead.workspace_id || 1;
+  const configRow = await get('SELECT value FROM configs WHERE workspace_id = ? AND key = "target_keywords"', [workspaceId]);
+  let targetKeywords = ['sơn mài', 'mỹ thuật', 'tranh thêu', 'gốm sứ', 'mỹ nghệ', 'khung tranh']; // default
+  if (configRow && configRow.value) {
+    targetKeywords = configRow.value.split(',').map(s => s.trim()).filter(s => s.length > 0);
+  }
+  const keywordsStr = targetKeywords.join(', ');
 
   let browser = existingBrowser;
   let shouldCloseBrowser = false;
@@ -212,13 +219,13 @@ export async function verifyLead(leadId, logCallback = log, existingBrowser = nu
         }
 
         // 2b. Search keywords on Facebook page via Google Search Operators
-        logCallback(`Đang tìm kiếm từ khóa di sản trên Facebook Fanpage qua Google Search...`);
-        const foundKeywords = await searchFacebookKeywordOnGoogle(browser, verifiedFb, logCallback);
+        logCallback(`Đang tìm kiếm từ khóa trên Facebook Fanpage qua Google Search...`);
+        const foundKeywords = await searchFacebookKeywordOnGoogle(browser, verifiedFb, targetKeywords, logCallback);
         if (foundKeywords) {
-          notes.push('Tìm thấy từ khóa di sản trên Fanpage Facebook.');
-          logCallback(`[FB Keyword Search] Đã xác nhận Fanpage chứa từ khóa liên quan đến di sản.`);
+          notes.push('Tìm thấy từ khóa trên Fanpage Facebook.');
+          logCallback(`[FB Keyword Search] Đã xác nhận Fanpage chứa từ khóa liên quan.`);
         } else {
-          notes.push('Không phát hiện từ khóa di sản trên Fanpage Facebook.');
+          notes.push('Không phát hiện từ khóa trên Fanpage Facebook.');
         }
       } catch (err) {
         logCallback(`Không truy cập được trang Facebook: ${err.message}`);

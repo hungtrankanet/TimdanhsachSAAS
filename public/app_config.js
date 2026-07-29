@@ -12,11 +12,7 @@ async function loadConfig() {
       sheetBadge.style.color = 'var(--accent-red)';
     }
 
-    const resToken = await fetch('/api/config/sheets_secret_token');
-    const dataToken = await resToken.json();
-    if (dataToken.value) {
-      document.getElementById('sheets-token').value = dataToken.value;
-    }
+    // Removed sheets-token check
 
     const resChatbotUrl = await fetch('/api/config/n8n_chatbot_webhook_url');
     const dataChatbotUrl = await resChatbotUrl.json();
@@ -67,8 +63,40 @@ async function loadConfig() {
     const resVerifierSpacing = await fetch('/api/config/verifier_spacing');
     const dataVerifierSpacing = await resVerifierSpacing.json();
     if (dataVerifierSpacing.value) document.getElementById('verifier-spacing').value = dataVerifierSpacing.value;
+
+    const resKeywords = await fetch('/api/config/target_keywords');
+    const dataKeywords = await resKeywords.json();
+    if (dataKeywords.value) document.getElementById('target-keywords').value = dataKeywords.value;
+    else document.getElementById('target-keywords').value = '';
   } catch (err) {
     console.error(err);
+  }
+}
+
+async function saveTargetKeywords() {
+  const btn = document.getElementById('btn-save-target-keywords');
+  const originalText = btn.textContent;
+  btn.textContent = 'Đang lưu...';
+  btn.disabled = true;
+  
+  const keywords = document.getElementById('target-keywords').value.trim();
+  try {
+    const res = await fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'target_keywords', value: keywords })
+    });
+    if (res.ok) {
+      showToast('Đã lưu từ khóa mục tiêu thành công!', 'success');
+      appendConsole('Đã cập nhật từ khóa mục tiêu: ' + keywords, 'system');
+    } else {
+      alert('Lỗi khi lưu từ khóa');
+    }
+  } catch(e) {
+    alert('Lỗi kết nối.');
+  } finally {
+    btn.textContent = originalText;
+    btn.disabled = false;
   }
 }
 
@@ -79,27 +107,69 @@ async function saveConfig() {
   btn.disabled = true;
 
   const url = document.getElementById('sheets-url').value.trim();
-  const token = document.getElementById('sheets-token').value.trim();
+  let sheetId = url;
+
+  // Extract ID from URL if it's a full URL
+  const match = url.match(/\/d\/([a-zA-Z0-9-_]+)/);
+  if (match && match[1]) {
+    sheetId = match[1];
+  }
+
   try {
+    const resId = await fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'sheets_id', value: sheetId })
+    });
+    
+    // Also save the full URL for display purposes
     const resUrl = await fetch('/api/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ key: 'sheets_web_app_url', value: url })
     });
-    
-    const resToken = await fetch('/api/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key: 'sheets_secret_token', value: token })
-    });
 
-    if (resUrl.ok && resToken.ok) {
-      appendConsole('Đã lưu thành công cấu hình URL và Khóa bảo mật Google Sheets.', 'system');
+    if (resId.ok && resUrl.ok) {
+      appendConsole('Đã lưu thành công Link Google Sheets.', 'system');
       showToast('Đã lưu cấu hình Google Sheets thành công!', 'success');
       loadConfig();
     } else {
       appendConsole('Lỗi lưu cấu hình.', 'error');
       showToast('Lỗi lưu cấu hình Google Sheets!', 'error');
+    }
+  } catch (err) {
+    appendConsole(`Lỗi kết nối: ${err.message}`, 'error');
+    showToast(`Lỗi kết nối: ${err.message}`, 'error');
+  } finally {
+    btn.textContent = originalText;
+    btn.disabled = false;
+  }
+}
+
+async function autoCreateGoogleSheet() {
+  const btn = document.getElementById('btn-auto-create-sheet');
+  const originalText = btn.textContent;
+  btn.textContent = 'Đang tạo...';
+  btn.disabled = true;
+
+  try {
+    const res = await fetch('/api/config/auto-create-sheet', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'workspace-id': currentWorkspaceId
+      }
+    });
+    
+    const data = await res.json();
+    if (res.ok && data.success) {
+      document.getElementById('sheets-url').value = data.url;
+      appendConsole(`Đã tạo tự động Google Sheet: ${data.url}`, 'system');
+      showToast('Tạo Google Sheet thành công!', 'success');
+      // No need to save config again since the backend already saves it during auto-create
+    } else {
+      appendConsole(`Lỗi tạo Sheet: ${data.error}`, 'error');
+      showToast(`Lỗi: ${data.error}`, 'error');
     }
   } catch (err) {
     appendConsole(`Lỗi kết nối: ${err.message}`, 'error');

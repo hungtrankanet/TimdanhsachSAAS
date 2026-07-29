@@ -200,9 +200,15 @@ function setupEventListeners() {
     btnAddQueue.addEventListener('click', addToQueue);
   }
   const btnSaveSheet = document.getElementById('btn-save-sheet');
-  if (btnSaveSheet && typeof saveConfig === 'function') {
+  if (btnSaveSheet) {
     btnSaveSheet.addEventListener('click', saveConfig);
   }
+
+  const btnSaveKeywords = document.getElementById('btn-save-target-keywords');
+  if (btnSaveKeywords) {
+    btnSaveKeywords.addEventListener('click', saveTargetKeywords);
+  }
+
   const btnSaveChatbot = document.getElementById('btn-save-chatbot');
   if (btnSaveChatbot && typeof saveChatbotConfig === 'function') {
     btnSaveChatbot.addEventListener('click', saveChatbotConfig);

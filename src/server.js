@@ -13,7 +13,7 @@ import zaloRoutes from './routes_zalo.js';
 import { startScheduler, runQueueWorker, runZaloCampaignWorker, runScraperWorker, runVerifierWorker, closeWorkerBrowsers } from './scheduler.js';
 import { sendDailyReport } from './email.js';
 import { startReEvaluatorWorker } from './re-evaluator.js';
-
+import { autoCreateSheet } from './sheets.js';
 
 
 
@@ -97,16 +97,38 @@ app.get('/api/config/:key', (req, res) => {
   get('SELECT value FROM configs WHERE workspace_id = ? AND key = ?', [req.workspace_id, req.params.key]).then(row => res.json({ key: req.params.key, value: row ? row.value : null })).catch(e => res.status(500).json({ error: e.message }));
 });
 
+// 3.5 API: Auto create Google Sheet
+app.post('/api/config/auto-create-sheet', async (req, res) => {
+  try {
+    const workspaceRow = await get('SELECT name FROM workspaces WHERE id = ?', [req.workspace_id]);
+    const workspaceName = workspaceRow ? workspaceRow.name : `Workspace ${req.workspace_id}`;
+    
+    const result = await autoCreateSheet(workspaceName);
+    if (result.success) {
+      await run('INSERT OR REPLACE INTO configs (workspace_id, key, value) VALUES (?, ?, ?)', [req.workspace_id, 'sheets_id', result.sheetId]);
+      await run('INSERT OR REPLACE INTO configs (workspace_id, key, value) VALUES (?, ?, ?)', [req.workspace_id, 'sheets_web_app_url', result.url]);
+      res.json(result);
+    } else {
+      res.status(500).json({ error: result.error });
+    }
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // 4. API: Start Scraping Job (Async)
 app.post('/api/scrape', async (req, res) => {
-  const { query, limit } = req.body;
+  const { query, limit, campaign } = req.body;
+  const workspaceId = req.workspace_id || 1;
+  const campaignName = campaign || 'Mặc định';
+
   if (!query) return res.status(400).json({ error: 'Missing search query' });
 
   // Run scraper asynchronously
   const maxLimit = parseInt(limit, 10) || 10;
-  log(`Bắt đầu tiến trình cào Google Maps không đồng bộ với từ khóa: "${query}"...`);
+  log(`Bắt đầu tiến trình cào Google Maps không đồng bộ với từ khóa: "${query}" (Chiến dịch: ${campaignName})...`);
   
-  scrapeGoogleMaps(query, maxLimit)
+  scrapeGoogleMaps(query, maxLimit, log, null, workspaceId, campaignName)
     .then(leads => {
       log(`Tiến trình cào hoàn tất. Đã tìm thấy ${leads.length} leads.`);
     })
@@ -328,15 +350,16 @@ app.get('/api/stats/progress', async (req, res) => {
 
 // 9e. API: Get crawler queue
 app.get('/api/queue', async (req, res) => {
+  const workspaceId = req.workspace_id || 1;
   try {
     const queue = await all(`
       SELECT * FROM scheduler_queue 
-      WHERE status != 'completed' 
+      WHERE status != 'completed' AND workspace_id = ?
       ORDER BY CASE WHEN status = 'running' THEN 0 ELSE 1 END, id ASC 
       LIMIT 10
-    `);
+    `, [workspaceId]);
     
-    const counts = await all("SELECT status, COUNT(*) as count FROM scheduler_queue GROUP BY status");
+    const counts = await all("SELECT status, COUNT(*) as count FROM scheduler_queue WHERE workspace_id = ? GROUP BY status", [workspaceId]);
     let pendingCount = 0;
     let runningCount = 0;
     let completedCount = 0;
@@ -363,12 +386,15 @@ app.get('/api/queue', async (req, res) => {
 
 // 9f. API: Add item to crawler queue
 app.post('/api/queue', async (req, res) => {
-  const { keyword, location } = req.body;
+  const { keyword, location, campaign } = req.body;
+  const workspaceId = req.workspace_id || 1;
+  const campaignName = campaign || 'Mặc định';
+
   if (!keyword || !location) return res.status(400).json({ error: 'Missing keyword or location' });
   try {
     const result = await run(
-      'INSERT OR IGNORE INTO scheduler_queue (keyword, location, status, leads_found) VALUES (?, ?, ?, 0)',
-      [keyword.trim(), location.trim(), 'pending']
+      'INSERT OR IGNORE INTO scheduler_queue (workspace_id, keyword, location, campaign_name, status, leads_found) VALUES (?, ?, ?, ?, ?, 0)',
+      [workspaceId, keyword.trim(), location.trim(), campaignName, 'pending']
     );
     if (result.changes === 0) {
       return res.status(400).json({ error: 'Task already exists in the queue.' });
@@ -383,6 +409,7 @@ app.post('/api/queue', async (req, res) => {
 // 9f_bulk. API: Add multiple items to crawler queue (bulk import)
 app.post('/api/queue/bulk', async (req, res) => {
   const { jobs } = req.body;
+  const workspaceId = req.workspace_id || 1;
   if (!Array.isArray(jobs) || jobs.length === 0) {
     return res.status(400).json({ error: 'Danh sách tác vụ không hợp lệ.' });
   }
@@ -396,13 +423,14 @@ app.post('/api/queue/bulk', async (req, res) => {
     for (const job of jobs) {
       const keyword = job.keyword?.trim();
       const location = job.location?.trim();
+      const campaignName = job.campaign_name?.trim() || 'Mặc định';
       if (!keyword || !location) {
         errorCount++;
         continue;
       }
       const result = await run(
-        'INSERT OR IGNORE INTO scheduler_queue (keyword, location, status, leads_found) VALUES (?, ?, ?, 0)',
-        [keyword, location, 'pending']
+        'INSERT OR IGNORE INTO scheduler_queue (workspace_id, keyword, location, campaign_name, status, leads_found) VALUES (?, ?, ?, ?, ?, 0)',
+        [workspaceId, keyword, location, campaignName, 'pending']
       );
       if (result.changes > 0) {
         successCount++;

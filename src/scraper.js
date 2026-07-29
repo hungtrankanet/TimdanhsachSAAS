@@ -15,8 +15,8 @@ export function parseAddress(addressStr) {
   return { ward, district, city };
 }
 
-export async function scrapeGoogleMaps(query, limit = 20, logCallback = log, existingBrowser = null) {
-  logCallback(`Bắt đầu cào Google Maps cho từ khóa: "${query}" (giới hạn: ${limit})`);
+export async function scrapeGoogleMaps(query, limit = 20, logCallback = log, existingBrowser = null, workspaceId = 1, campaignName = 'Mặc định') {
+  logCallback(`Bắt đầu cào Google Maps cho từ khóa: "${query}" (giới hạn: ${limit}) [WS: ${workspaceId}, Chiến dịch: ${campaignName}]`);
   
   let browser = existingBrowser;
   const shouldCloseBrowser = !existingBrowser;
@@ -192,11 +192,12 @@ export async function scrapeGoogleMaps(query, limit = 20, logCallback = log, exi
         logCallback(`Cào được: ${lead.brand_name} | SĐT: ${lead.phone || 'Không có'} | Web: ${lead.website || 'Không có'} | Danh mục: "${details.category || 'Không có'}" | Trạng thái: ${lead.verification_status} (Điểm: ${relResult.score})`);
         
         if (lead.brand_name) {
+          lead.campaign_name = campaignName;
           scrapedLeads.push(lead);
           try {
-            const result = await saveLeadWithDeduplication(lead, logCallback);
+            const result = await saveLeadWithDeduplication(lead, workspaceId, logCallback);
             if (result.success) {
-              logCallback(`Đã lưu "${lead.brand_name}" (SĐT: ${lead.phone || 'Không có'}, Trạng thái: ${lead.verification_status}) vào cơ sở dữ liệu. Hành động: ${result.action}`);
+              logCallback(`Đã lưu "${lead.brand_name}" (SĐT: ${lead.phone || 'Không có'}, Trạng thái: ${lead.verification_status}, Chiến dịch: ${campaignName}) vào cơ sở dữ liệu. Hành động: ${result.action}`);
             } else {
               logCallback(`Bỏ qua "${lead.brand_name}" do trùng lặp: ${result.reason}`);
             }

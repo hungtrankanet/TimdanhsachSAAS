@@ -109,8 +109,11 @@ function closeZaloModal() {
 async function startScrape() {
   const queryEl = document.getElementById('search-query');
   const limitEl = document.getElementById('search-limit');
+  const campaignEl = document.getElementById('search-campaign');
+  
   const query = queryEl ? queryEl.value.trim() : '';
   const limit = limitEl ? limitEl.value : '10';
+  const campaign = campaignEl ? campaignEl.value.trim() : 'Mặc định';
   
   if (!query) {
     alert('Vui lòng nhập từ khóa tìm kiếm.');
@@ -123,8 +126,11 @@ async function startScrape() {
   try {
     const res = await fetch('/api/scrape', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, limit })
+      headers: {
+        'Content-Type': 'application/json',
+        'workspace-id': currentWorkspaceId
+      },
+      body: JSON.stringify({ query, limit, campaign })
     });
     const data = await res.json();
     if (data.status === 'started') {
@@ -212,6 +218,7 @@ async function loadQueue() {
       const formattedDate = `${timeStr} ${dateStr}`;
 
       tr.innerHTML = `
+        <td style="font-weight: 500;">${item.campaign_name || 'Mặc định'}</td>
         <td style="font-weight: 600; color: var(--accent-gold);">${item.keyword}</td>
         <td>${item.location}</td>
         <td><strong>${item.leads_found}</strong> leads</td>
@@ -355,8 +362,11 @@ async function toggleZaloCampaign() {
 }
 
 async function addToQueue() {
+  const campaignInput = document.getElementById('queue-campaign');
   const keywordInput = document.getElementById('queue-keyword');
   const locationInput = document.getElementById('queue-location');
+  
+  const campaign = campaignInput ? campaignInput.value.trim() : 'Mặc định';
   const keyword = keywordInput ? keywordInput.value.trim() : '';
   const location = locationInput ? locationInput.value.trim() : '';
   
@@ -368,8 +378,11 @@ async function addToQueue() {
   try {
     const res = await fetch('/api/queue', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ keyword, location })
+      headers: {
+        'Content-Type': 'application/json',
+        'workspace-id': currentWorkspaceId
+      },
+      body: JSON.stringify({ keyword, location, campaign })
     });
     if (res.ok) {
       if (typeof showToast === 'function') {

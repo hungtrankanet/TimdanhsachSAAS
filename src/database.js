@@ -57,6 +57,7 @@ function initDb() {
         ward TEXT,
         district TEXT,
         city TEXT,
+        campaign_name TEXT DEFAULT 'Mặc định',
         verification_status TEXT DEFAULT 'unverified',
         verification_notes TEXT,
         zalo_status TEXT DEFAULT 'pending',
@@ -87,6 +88,7 @@ function initDb() {
         workspace_id INTEGER DEFAULT 1,
         keyword TEXT NOT NULL,
         location TEXT NOT NULL,
+        campaign_name TEXT DEFAULT 'Mặc định',
         status TEXT DEFAULT 'pending',
         leads_found INTEGER DEFAULT 0,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -336,6 +338,7 @@ export async function saveLeadWithDeduplication(lead, workspace_id = 1, logCallb
                verification_status = ?, 
                verification_notes = COALESCE(?, verification_notes, 'Cập nhật SĐT từ trình cào'), 
                zalo_status = 'pending', 
+               campaign_name = COALESCE(?, campaign_name),
                updated_at = CURRENT_TIMESTAMP
            WHERE id = ? AND workspace_id = ?`,
           [
@@ -347,6 +350,7 @@ export async function saveLeadWithDeduplication(lead, workspace_id = 1, logCallb
             lead.city || null,
             lead.verification_status === 'rejected' ? 'rejected' : 'unverified',
             lead.verification_notes || null,
+            lead.campaign_name || 'Mặc định',
             dupPlace.id,
             workspace_id
           ]
@@ -360,8 +364,8 @@ export async function saveLeadWithDeduplication(lead, workspace_id = 1, logCallb
 
     // 3. New insert
     const res = await run(
-      `INSERT INTO leads (workspace_id, brand_name, phone, website, facebook, address, ward, district, city, verification_status, verification_notes, zalo_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+      `INSERT INTO leads (workspace_id, brand_name, phone, website, facebook, address, ward, district, city, campaign_name, verification_status, verification_notes, zalo_status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
       [
         workspace_id,
         cleanBrand,
@@ -372,6 +376,7 @@ export async function saveLeadWithDeduplication(lead, workspace_id = 1, logCallb
         lead.ward || null,
         lead.district || null,
         lead.city || null,
+        lead.campaign_name || 'Mặc định',
         lead.verification_status === 'rejected' ? 'rejected' : 'unverified',
         lead.verification_notes || null
       ]

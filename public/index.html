@@ -168,6 +168,7 @@
               </div>
             </div>
             <div class="lead-actions" style="display: flex; gap: 8px; align-items: center;">
+              <input type="text" id="queue-campaign" placeholder="Tên chiến dịch" style="background: rgba(0,0,0,0.5); border: 1px solid var(--card-border); padding: 6px 10px; border-radius: 6px; color: #fff; font-size: 12px; width: 130px;">
               <input type="text" id="queue-keyword" placeholder="Từ khóa (vd: sơn mài)" style="background: rgba(0,0,0,0.5); border: 1px solid var(--card-border); padding: 6px 10px; border-radius: 6px; color: #fff; font-size: 12px; width: 130px;">
               <input type="text" id="queue-location" placeholder="Địa điểm (vd: Quận 1, HCM)" style="background: rgba(0,0,0,0.5); border: 1px solid var(--card-border); padding: 6px 10px; border-radius: 6px; color: #fff; font-size: 12px; width: 140px;">
               <button id="btn-add-queue" class="btn btn-secondary btn-sm">Thêm</button>
@@ -181,6 +182,7 @@
             <table id="queue-table">
               <thead>
                 <tr>
+                  <th>Chiến dịch</th>
                   <th>Từ khóa</th>
                   <th>Địa điểm</th>
                   <th>Kết quả cào</th>
@@ -203,6 +205,10 @@
         <!-- 1. SCRAPER PANEL -->
         <div class="glass-card panel-card">
           <h3>Công cụ cào Google Maps</h3>
+          <div class="form-group">
+            <label for="search-campaign">Tên Chiến dịch</label>
+            <input type="text" id="search-campaign" placeholder="VD: Chiến dịch Tháng 8 - BDS Hà Nội" value="Chiến dịch Tháng 8">
+          </div>
           <div class="form-group">
             <label for="search-query">Từ khóa tìm kiếm</label>
             <input type="text" id="search-query" placeholder="Ví dụ: nghệ nhân sơn mài Hà Nội" value="nghệ nhân sơn mài Hà Nội">
@@ -264,18 +270,32 @@
         </div>
 
 
+        <!-- 2. PROJECT TARGET CONFIG -->
+        <div class="glass-card panel-card">
+          <h3>Cấu hình Tri thức & Từ khóa</h3>
+          <div class="form-group">
+            <label for="target-keywords">Từ khóa mục tiêu (cách nhau bởi dấu phẩy)</label>
+            <input type="text" id="target-keywords" placeholder="Ví dụ: sơn mài, mỹ thuật, tranh thêu">
+            <span style="font-size: 11px; color: var(--text-muted); display: block; margin-top: 5px;">Được dùng cho Scraper, AI Prompt và hệ thống chấm điểm.</span>
+          </div>
+          <button id="btn-save-target-keywords" class="btn btn-secondary-outline">Lưu Từ Khóa</button>
+        </div>
+
         <!-- 2. GOOGLE SHEETS SETTINGS -->
         <div class="glass-card panel-card">
           <h3>Đồng bộ Google Sheets</h3>
+          <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 10px;">
+            1. Share file Google Sheets của bạn cho email: <strong style="color: var(--accent-gold); user-select: all;">tim-danh-sach-bot@your-project-id.iam.gserviceaccount.com</strong> (quyền Editor)<br>
+            2. Copy link file dán vào đây:
+          </p>
           <div class="form-group">
-            <label for="sheets-url">Google Apps Script Web App URL</label>
-            <input type="url" id="sheets-url" placeholder="https://script.google.com/macros/s/.../exec">
+            <label for="sheets-url">Link Google Sheets</label>
+            <div style="display: flex; gap: 10px;">
+              <input type="url" id="sheets-url" placeholder="https://docs.google.com/spreadsheets/d/.../edit" style="flex: 1;">
+              <button id="btn-auto-create-sheet" class="btn btn-primary" style="white-space: nowrap;">✨ Tạo tự động</button>
+            </div>
           </div>
-          <div class="form-group">
-            <label for="sheets-token">Mã khóa bảo mật (Token)</label>
-            <input type="text" id="sheets-token" placeholder="Nhập khóa bảo mật" value="Toluckphattrien2026">
-          </div>
-          <button id="btn-save-sheet" class="btn btn-secondary-outline">Lưu cài đặt</button>
+          <button id="btn-save-sheet" class="btn btn-secondary-outline" style="margin-top: 10px;">Lưu cài đặt</button>
         </div>
 
         <!-- 2b. N8N CHATBOT WEBHOOK SETTINGS -->
