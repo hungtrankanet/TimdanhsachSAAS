@@ -41,7 +41,15 @@
         <span class="gold-text-logo">SEO BLOG SAAS</span>
         <span class="sub-logo">Hệ thống SEO & CRM</span>
       </div>
-      <div class="header-tabs">
+      
+      <div class="header-workspace" style="display: flex; align-items: center; margin-left: 20px;">
+        <select id="workspace-select" class="form-group" style="margin-bottom: 0; min-width: 150px; background: #fff; border: 1px solid var(--card-border); border-radius: 6px; padding: 6px 12px; font-size: 13px;" onchange="switchWorkspace(this.value)">
+          <option value="1">Đang tải...</option>
+        </select>
+        <button id="btn-create-workspace" class="btn btn-secondary-outline btn-sm" style="margin-left: 10px;" onclick="promptCreateWorkspace()">+ Tạo Dự án</button>
+      </div>
+
+      <div class="header-tabs" style="margin-left: auto;">
         <button id="btn-tab-dashboard" class="tab-btn active">Bảng điều khiển</button>
         <button id="btn-tab-inbox" class="tab-btn">Hộp thư Zalo</button>
         <button id="btn-tab-ai" class="tab-btn admin-only-field" style="display: none;">Cấu hình AI Agent</button>

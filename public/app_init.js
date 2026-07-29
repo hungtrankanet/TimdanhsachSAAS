@@ -1,6 +1,72 @@
 document.addEventListener('DOMContentLoaded', () => {
+  setupFetchInterceptor();
   initApp();
 });
+
+let currentWorkspaceId = localStorage.getItem('crm_workspace_id') || 1;
+
+function setupFetchInterceptor() {
+  const originalFetch = window.fetch;
+  window.fetch = async function() {
+    let [resource, config] = arguments;
+    if (typeof resource === 'string' && resource.startsWith('/api/')) {
+      config = config || {};
+      config.headers = config.headers || {};
+      config.headers['X-Workspace-Id'] = currentWorkspaceId;
+    }
+    return originalFetch(resource, config);
+  };
+}
+
+async function loadWorkspaces() {
+  try {
+    const res = await fetch('/api/workspaces');
+    if (!res.ok) return;
+    const workspaces = await res.json();
+    const select = document.getElementById('workspace-select');
+    if (!select) return;
+    
+    select.innerHTML = '';
+    workspaces.forEach(ws => {
+      const option = document.createElement('option');
+      option.value = ws.id;
+      option.textContent = ws.name;
+      if (ws.id == currentWorkspaceId) option.selected = true;
+      select.appendChild(option);
+    });
+  } catch (err) {
+    console.error('Lỗi khi tải danh sách dự án:', err);
+  }
+}
+
+window.switchWorkspace = function(id) {
+  currentWorkspaceId = id;
+  localStorage.setItem('crm_workspace_id', id);
+  if (typeof showToast === 'function') showToast('Đã chuyển đổi không gian làm việc!', 'success');
+  initAppComponents(); // Reload everything
+};
+
+window.promptCreateWorkspace = async function() {
+  const name = prompt('Nhập tên Dự án mới:');
+  if (!name) return;
+  try {
+    const res = await fetch('/api/workspaces', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+      if (typeof showToast === 'function') showToast('Đã tạo Dự án mới!', 'success');
+      await loadWorkspaces();
+      window.switchWorkspace(data.id);
+    } else {
+      alert('Lỗi tạo Dự án: ' + (data.error || 'Unknown'));
+    }
+  } catch(e) {
+    alert('Lỗi kết nối.');
+  }
+};
 
 function initApp() {
   const token = localStorage.getItem('crm_token');
@@ -47,6 +113,7 @@ async function loadProgressStats() {
 }
 
 function initAppComponents() {
+  loadWorkspaces();
   if (typeof loadLeads === 'function') loadLeads();
   if (typeof loadConfig === 'function') loadConfig();
   if (window.loadAccounts) window.loadAccounts();
@@ -56,13 +123,19 @@ function initAppComponents() {
   if (typeof setupLogStream === 'function') setupLogStream();
   loadProgressStats();
   
-  if (typeof loadLeads === 'function') setInterval(loadLeads, 15000);
-  if (typeof loadQueue === 'function') setInterval(loadQueue, 5000);
-  if (typeof updateSystemStatus === 'function') setInterval(updateSystemStatus, 3000);
-  setInterval(loadProgressStats, 10000);
-  setInterval(() => {
+  // Clear old intervals if we re-init
+  if (window.appIntervals) {
+    window.appIntervals.forEach(clearInterval);
+  }
+  window.appIntervals = [];
+
+  if (typeof loadLeads === 'function') window.appIntervals.push(setInterval(loadLeads, 15000));
+  if (typeof loadQueue === 'function') window.appIntervals.push(setInterval(loadQueue, 5000));
+  if (typeof updateSystemStatus === 'function') window.appIntervals.push(setInterval(updateSystemStatus, 3000));
+  window.appIntervals.push(setInterval(loadProgressStats, 10000));
+  window.appIntervals.push(setInterval(() => {
     if (window.loadAccounts) window.loadAccounts();
-  }, 10000);
+  }, 10000));
 }
 
 async function handleLogin(e) {

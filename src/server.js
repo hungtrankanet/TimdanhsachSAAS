@@ -27,52 +27,74 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 app.use(express.static(join(__dirname, '../public')));
+
+// Workspace Middleware
+app.use((req, res, next) => {
+  req.workspace_id = parseInt(req.headers['x-workspace-id']) || 1;
+  next();
+});
+
+// Workspace APIs
+app.get('/api/workspaces', (req, res) => {
+  all('SELECT * FROM workspaces ORDER BY id ASC')
+    .then(d => res.json(d))
+    .catch(e => res.status(500).json({ error: e.message }));
+});
+
+app.post('/api/workspaces', (req, res) => {
+  const { name } = req.body;
+  if (!name) return res.status(400).json({ error: 'Missing name' });
+  run('INSERT INTO workspaces (name) VALUES (?)', [name])
+    .then(r => res.json({ success: true, id: r.id }))
+    .catch(e => res.status(500).json({ error: e.message }));
+});
+
 app.use(zaloRoutes);
 
 // 1. API: List all leads
 app.get('/api/leads', (req, res) => {
-  all('SELECT * FROM leads ORDER BY created_at DESC').then(d => res.json(d)).catch(e => res.status(500).json({ error: e.message }));
+  all('SELECT * FROM leads WHERE workspace_id = ? ORDER BY created_at DESC', [req.workspace_id]).then(d => res.json(d)).catch(e => res.status(500).json({ error: e.message }));
 });
 // 1b. API: List pending review leads
 app.get('/api/leads/pending_review', (req, res) => {
-  all("SELECT id, brand_name, phone, website, address, verification_notes, created_at FROM leads WHERE verification_status = 'pending_review' ORDER BY id DESC").then(d => res.json(d)).catch(e => res.status(500).json({ error: e.message }));
+  all("SELECT id, brand_name, phone, website, address, verification_notes, created_at FROM leads WHERE workspace_id = ? AND verification_status = 'pending_review' ORDER BY id DESC", [req.workspace_id]).then(d => res.json(d)).catch(e => res.status(500).json({ error: e.message }));
 });
 // 1c. API: Approve a lead
 app.post('/api/leads/:id/approve', (req, res) => {
-  run("UPDATE leads SET verification_status = 'unverified', verification_notes = 'Được phê duyệt thủ công bởi quản trị viên', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [req.params.id]).then(() => res.json({ success: true })).catch(e => res.status(500).json({ error: e.message }));
+  run("UPDATE leads SET verification_status = 'unverified', verification_notes = 'Được phê duyệt thủ công bởi quản trị viên', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND workspace_id = ?", [req.params.id, req.workspace_id]).then(() => res.json({ success: true })).catch(e => res.status(500).json({ error: e.message }));
 });
 // 1d. API: Reject a lead
 app.post('/api/leads/:id/reject', (req, res) => {
-  run("UPDATE leads SET verification_status = 'rejected', verification_notes = 'Bị bác bỏ bởi quản trị viên', updated_at = CURRENT_TIMESTAMP WHERE id = ?", [req.params.id]).then(() => res.json({ success: true })).catch(e => res.status(500).json({ error: e.message }));
+  run("UPDATE leads SET verification_status = 'rejected', verification_notes = 'Bị bác bỏ bởi quản trị viên', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND workspace_id = ?", [req.params.id, req.workspace_id]).then(() => res.json({ success: true })).catch(e => res.status(500).json({ error: e.message }));
 });
 // 1e. API: Approve all pending review leads
 app.post('/api/leads/pending_review/approve-all', (req, res) => {
-  run("UPDATE leads SET verification_status = 'unverified', verification_notes = 'Được phê duyệt hàng loạt bởi quản trị viên', updated_at = CURRENT_TIMESTAMP WHERE verification_status = 'pending_review'").then(() => res.json({ success: true })).catch(e => res.status(500).json({ error: e.message }));
+  run("UPDATE leads SET verification_status = 'unverified', verification_notes = 'Được phê duyệt hàng loạt bởi quản trị viên', updated_at = CURRENT_TIMESTAMP WHERE workspace_id = ? AND verification_status = 'pending_review'", [req.workspace_id]).then(() => res.json({ success: true })).catch(e => res.status(500).json({ error: e.message }));
 });
 // 1f. API: Reject all pending review leads
 app.post('/api/leads/pending_review/reject-all', (req, res) => {
-  run("UPDATE leads SET verification_status = 'rejected', verification_notes = 'Bị bác bỏ hàng loạt bởi quản trị viên', updated_at = CURRENT_TIMESTAMP WHERE verification_status = 'pending_review'").then(() => res.json({ success: true })).catch(e => res.status(500).json({ error: e.message }));
+  run("UPDATE leads SET verification_status = 'rejected', verification_notes = 'Bị bác bỏ hàng loạt bởi quản trị viên', updated_at = CURRENT_TIMESTAMP WHERE workspace_id = ? AND verification_status = 'pending_review'", [req.workspace_id]).then(() => res.json({ success: true })).catch(e => res.status(500).json({ error: e.message }));
 });
 // 1g. API: Delete a single lead
 app.delete('/api/leads/:id', (req, res) => {
-  run("DELETE FROM leads WHERE id = ?", [req.params.id]).then(() => res.json({ success: true })).catch(e => res.status(500).json({ error: e.message }));
+  run("DELETE FROM leads WHERE id = ? AND workspace_id = ?", [req.params.id, req.workspace_id]).then(() => res.json({ success: true })).catch(e => res.status(500).json({ error: e.message }));
 });
 // 1h. API: Bulk delete leads
 app.post('/api/leads/bulk-delete', (req, res) => {
   const { ids } = req.body;
   if (!Array.isArray(ids) || ids.length === 0) return res.status(400).json({ error: 'Danh sách ID không hợp lệ.' });
   const placeholders = ids.map(() => '?').join(',');
-  run(`DELETE FROM leads WHERE id IN (${placeholders})`, ids).then(() => res.json({ success: true })).catch(e => res.status(500).json({ error: e.message }));
+  run(`DELETE FROM leads WHERE workspace_id = ? AND id IN (${placeholders})`, [req.workspace_id, ...ids]).then(() => res.json({ success: true })).catch(e => res.status(500).json({ error: e.message }));
 });
 // 2. API: Save config key-value
 app.post('/api/config', (req, res) => {
   const { key, value } = req.body;
   if (!key) return res.status(400).json({ error: 'Missing key' });
-  run('INSERT OR REPLACE INTO configs (key, value) VALUES (?, ?)', [key, value]).then(() => res.json({ success: true, key, value })).catch(e => res.status(500).json({ error: e.message }));
+  run('INSERT OR REPLACE INTO configs (workspace_id, key, value) VALUES (?, ?, ?)', [req.workspace_id, key, value]).then(() => res.json({ success: true, key, value })).catch(e => res.status(500).json({ error: e.message }));
 });
 // 3. API: Get config
 app.get('/api/config/:key', (req, res) => {
-  get('SELECT value FROM configs WHERE key = ?', [req.params.key]).then(row => res.json({ key: req.params.key, value: row ? row.value : null })).catch(e => res.status(500).json({ error: e.message }));
+  get('SELECT value FROM configs WHERE workspace_id = ? AND key = ?', [req.workspace_id, req.params.key]).then(row => res.json({ key: req.params.key, value: row ? row.value : null })).catch(e => res.status(500).json({ error: e.message }));
 });
 
 // 4. API: Start Scraping Job (Async)
@@ -117,13 +139,13 @@ app.post('/api/verify/:id', async (req, res) => {
 app.post('/api/scheduler/force', async (req, res) => {
   log('Kích hoạt chạy luồng Worker thủ công...');
   try {
-    await run('INSERT OR REPLACE INTO configs (key, value) VALUES (?, ?)', ['scheduler_status', 'active']);
+    await run('INSERT OR REPLACE INTO configs (workspace_id, key, value) VALUES (?, ?, ?)', [req.workspace_id, 'scheduler_status', 'active']);
   } catch (err) {
     log(`Lỗi khi cập nhật trạng thái tự động hóa: ${err.message}`);
   }
   Promise.all([
-    runScraperWorker(),
-    runVerifierWorker()
+    runScraperWorker(req.workspace_id),
+    runVerifierWorker(req.workspace_id)
   ])
     .then(() => log('Hoàn thành chạy luồng Worker thủ công.'))
     .catch(err => log(`Lỗi luồng Worker: ${err.message}`));
@@ -135,11 +157,11 @@ app.post('/api/scheduler/toggle', async (req, res) => {
   const { status } = req.body; // 'active' or 'idle'
   if (!status) return res.status(400).json({ error: 'Missing status' });
   try {
-    await run('INSERT OR REPLACE INTO configs (key, value) VALUES (?, ?)', ['scheduler_status', status]);
+    await run('INSERT OR REPLACE INTO configs (workspace_id, key, value) VALUES (?, ?, ?)', [req.workspace_id, 'scheduler_status', status]);
     log(`Đã thay đổi trạng thái Tự động hóa sang: "${status}"`);
     if (status === 'active') {
-      runScraperWorker();
-      runVerifierWorker();
+      runScraperWorker(req.workspace_id);
+      runVerifierWorker(req.workspace_id);
     } else {
       closeWorkerBrowsers();
     }
@@ -154,10 +176,10 @@ app.post('/api/zalo/campaign/toggle', async (req, res) => {
   const { status } = req.body; // 'active' or 'idle'
   if (!status) return res.status(400).json({ error: 'Missing status' });
   try {
-    await run('INSERT OR REPLACE INTO configs (key, value) VALUES (?, ?)', ['zalo_campaign_status', status]);
+    await run('INSERT OR REPLACE INTO configs (workspace_id, key, value) VALUES (?, ?, ?)', [req.workspace_id, 'zalo_campaign_status', status]);
     log(`Đã thay đổi trạng thái Chiến dịch Zalo sang: "${status}"`);
     if (status === 'active') {
-      runZaloCampaignWorker(); // Trigger Zalo worker to start sending immediately
+      runZaloCampaignWorker(req.workspace_id); // Trigger Zalo worker to start sending immediately
     }
     res.json({ success: true, status });
   } catch (err) {
@@ -169,13 +191,13 @@ app.post('/api/zalo/campaign/toggle', async (req, res) => {
 app.get('/api/status', async (req, res) => {
   try {
     const { activeSessions } = await import('./zalo_state.js');
-    const statusRow = await get('SELECT value FROM configs WHERE key = "scheduler_status"');
-    const campaignStatusRow = await get('SELECT value FROM configs WHERE key = "zalo_campaign_status"');
-    const taskRow = await get('SELECT value FROM configs WHERE key = "current_task"');
-    const sheetsRow = await get('SELECT value FROM configs WHERE key = "sheets_web_app_url"');
+    const statusRow = await get('SELECT value FROM configs WHERE workspace_id = ? AND key = "scheduler_status"', [req.workspace_id]);
+    const campaignStatusRow = await get('SELECT value FROM configs WHERE workspace_id = ? AND key = "zalo_campaign_status"', [req.workspace_id]);
+    const taskRow = await get('SELECT value FROM configs WHERE workspace_id = ? AND key = "current_task"', [req.workspace_id]);
+    const sheetsRow = await get('SELECT value FROM configs WHERE workspace_id = ? AND key = "sheets_web_app_url"', [req.workspace_id]);
     
     // Đếm tài khoản đang thực sự kết nối từ in-memory sessions
-    const allAccounts = await all("SELECT id FROM zalo_accounts");
+    const allAccounts = await all("SELECT id FROM zalo_accounts WHERE workspace_id = ?", [req.workspace_id]);
     let connectedCount = 0;
     for (const acc of allAccounts) {
       const { isZaloLoggedIn } = await import('./zalo_state.js');
@@ -184,7 +206,7 @@ app.get('/api/status', async (req, res) => {
     }
     // Fallback: check DB status if no live sessions (e.g. after server restart)
     if (connectedCount === 0) {
-      const dbConnected = await get("SELECT COUNT(*) as count FROM zalo_accounts WHERE status = 'connected'");
+      const dbConnected = await get("SELECT COUNT(*) as count FROM zalo_accounts WHERE workspace_id = ? AND status = 'connected'", [req.workspace_id]);
       connectedCount = dbConnected ? dbConnected.count : 0;
     }
     const loggedIn = connectedCount > 0;
